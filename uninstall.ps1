@@ -13,8 +13,8 @@ $extensions = @(
 $removed = 0
 foreach ($ext in $extensions) {
     $regPath = "HKCU:\Software\Classes\SystemFileAssociations\$ext\shell\ShrinkMenu"
-    if (Test-Path $regPath) {
-        Remove-Item -Path $regPath -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $regPath) {
+        Remove-Item -LiteralPath $regPath -Recurse -Force -ErrorAction SilentlyContinue
         $removed++
     }
 }

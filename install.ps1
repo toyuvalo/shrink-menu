@@ -20,6 +20,8 @@ if (-not (Test-Path $launcherPath)) {
         exit 1
     }
 }
+# The launcher starts the script from its own folder.
+Copy-Item -LiteralPath $scriptPath -Destination (Split-Path -Parent $launcherPath) -Force
 
 Write-Host "Shrink Menu -- Installer" -ForegroundColor Yellow
 Write-Host "========================" -ForegroundColor Yellow
@@ -83,14 +85,14 @@ $cmd       = "`"$launcherPath`" `"%1`""
 
 foreach ($ext in $extensions) {
     $regPath = "HKCU:\Software\Classes\SystemFileAssociations\$ext\shell\$menuName"
-    if (Test-Path $regPath) { Remove-Item -Path $regPath -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $regPath) { Remove-Item -LiteralPath $regPath -Recurse -Force -ErrorAction SilentlyContinue }
     New-Item -Path $regPath -Force | Out-Null
-    Set-ItemProperty -Path $regPath -Name "(Default)"        -Value $menuLabel
-    Set-ItemProperty -Path $regPath -Name "Icon"             -Value $menuIcon
-    Set-ItemProperty -Path $regPath -Name "MultiSelectModel" -Value "Player"
+    Set-ItemProperty -LiteralPath $regPath -Name "(Default)"        -Value $menuLabel
+    Set-ItemProperty -LiteralPath $regPath -Name "Icon"             -Value $menuIcon
+    Set-ItemProperty -LiteralPath $regPath -Name "MultiSelectModel" -Value "Player"
     $cmdKey = "$regPath\command"
     New-Item -Path $cmdKey -Force | Out-Null
-    Set-ItemProperty -Path $cmdKey -Name "(Default)" -Value $cmd
+    Set-ItemProperty -LiteralPath $cmdKey -Name "(Default)" -Value $cmd
 }
 
 Write-Host "  Registered $($extensions.Count) file types" -ForegroundColor Green

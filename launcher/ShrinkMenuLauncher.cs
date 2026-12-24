@@ -1,4 +1,4 @@
-// ShrinkMenuLauncher.cs -- ShrinkMenu.exe, the right-click entry point (v1.5.0)
+// ShrinkMenuLauncher.cs -- ShrinkMenu.exe, the right-click entry point (v1.5.2)
 // Replaces launcher.vbs. A wscript-run VBScript that starts a hidden PowerShell
 // window is a classic malware chain, and antivirus flags installers built on it.
 // VBScript is also being removed from Windows. Same logic as the VBS (v2.1.0):
@@ -21,8 +21,8 @@ using System.Threading;
 [assembly: AssemblyProduct("Shrink Menu")]
 [assembly: AssemblyCompany("DVLCE")]
 [assembly: AssemblyCopyright("MIT with Commons Clause")]
-[assembly: AssemblyVersion("1.5.1.0")]
-[assembly: AssemblyFileVersion("1.5.1.0")]
+[assembly: AssemblyVersion("1.5.2.0")]
+[assembly: AssemblyFileVersion("1.5.2.0")]
 
 static class ShrinkMenuLauncher
 {
@@ -57,11 +57,18 @@ static class ShrinkMenuLauncher
 
         if (files.Count == 0) return 0;
 
-        string listFile = Path.Combine(tempDir, "shrink_menu_batch.txt");
+        string listFile = MakeListFilePath(tempDir);
         File.WriteAllLines(listFile, files.ToArray(), new UTF8Encoding(true));
 
         StartScript("-ListFile \"" + listFile + "\"");
         return 0;
+    }
+
+    internal static string MakeListFilePath(string tempDir)
+    {
+        // A unique list file per batch, so a second right-click cannot overwrite
+        // a list the script has not read yet.
+        return Path.Combine(tempDir, "shrink_menu_" + Guid.NewGuid().ToString("N") + ".txt");
     }
 
     static void StartScript(string scriptArgs)

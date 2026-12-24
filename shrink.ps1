@@ -1,4 +1,5 @@
-# shrink.ps1 -- Shrink images, audio, and videos with GUI  v1.5.1
+﻿# shrink.ps1 -- Shrink images, audio, and videos with GUI  v1.5.2
+# 2026-12-24 -- v1.5.2: atomic overwrite staging (never deletes original before verified copy/replace), unique GUID batch list files, installer copies shrink.ps1 next to launcher.
 # 2026-10-18 -- v1.5.1: the installer downloads ffmpeg / ImageMagick when they are missing.
 # 2026-07-25 -- file names with a smart quote / accent are no longer skipped:
 #   launcher.vbs now hands over a UTF-8 list (was ANSI, read back as UTF-8), and
@@ -14,6 +15,8 @@ param(
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+
+$scriptVersion = "1.5.2"
 
 # ======================================
 #  TOOL DETECTION
@@ -120,7 +123,7 @@ $darkText    = [System.Drawing.Color]::FromArgb(20, 20, 20)
 # ======================================
 
 $pickerForm = New-Object System.Windows.Forms.Form
-$pickerForm.Text = "Shrink"
+$pickerForm.Text = "Shrink v$scriptVersion"
 $pickerForm.StartPosition = "CenterScreen"
 $pickerForm.FormBorderStyle = "FixedSingle"
 $pickerForm.MaximizeBox = $false
@@ -729,7 +732,7 @@ $actionLabel = if ($isImageJob) {
 # ======================================
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Shrink"
+$form.Text = "Shrink v$scriptVersion"
 $form.Size = New-Object System.Drawing.Size(575, 440)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = "FixedSingle"
@@ -813,6 +816,81 @@ $script:failCount    = 0
 
 for ($i = 0; $i -lt $files.Count; $i++) { $script:jobQueue.Enqueue($i) }
 
+function Complete-ShrinkOverwrite {
+    param(
+        [Parameter(Mandatory)][string]$TmpPath,
+        [Parameter(Mandatory)][string]$OutPath
+    )
+
+    if (-not (Test-Path -LiteralPath $TmpPath -PathType Leaf)) {
+        return $false
+    }
+    $tmpItem = Get-Item -LiteralPath $TmpPath -ErrorAction SilentlyContinue
+    if (-not $tmpItem -or $tmpItem.Length -le 0) {
+        return $false
+    }
+    $expectedSize = $tmpItem.Length
+
+    $destDir = Split-Path -Parent $OutPath
+    if (-not $destDir -or -not (Test-Path -LiteralPath $destDir -PathType Container)) {
+        return $false
+    }
+
+    $tmpDirNorm  = [IO.Path]::GetFullPath($tmpItem.DirectoryName).TrimEnd('\')
+    $destDirNorm = [IO.Path]::GetFullPath($destDir).TrimEnd('\')
+    $sameDir     = [string]::Equals($tmpDirNorm, $destDirNorm, [StringComparison]::OrdinalIgnoreCase)
+
+    $stagePath  = $TmpPath
+    $stagedCopy = $false
+    $backupPath = $null
+
+    try {
+        # Copy-first-verify when crossing directories/volumes so the original is never deleted
+        # before a verified replacement sits on the destination volume.
+        if (-not $sameDir) {
+            $stagePath = Join-Path $destDir (".shrink_stage_" + [guid]::NewGuid().ToString('N').Substring(0, 8) + [IO.Path]::GetExtension($OutPath))
+            Copy-Item -LiteralPath $TmpPath -Destination $stagePath -Force -ErrorAction Stop
+            $stagedCopy = $true
+
+            if (-not (Test-Path -LiteralPath $stagePath -PathType Leaf)) {
+                throw "Staged output missing: $stagePath"
+            }
+            $stagedLen = (Get-Item -LiteralPath $stagePath -ErrorAction Stop).Length
+            if ($stagedLen -ne $expectedSize -or $stagedLen -le 0) {
+                throw "Staged output size mismatch ($stagedLen != $expectedSize)"
+            }
+        }
+
+        if (Test-Path -LiteralPath $OutPath -PathType Leaf) {
+            $backupPath = Join-Path $destDir (".shrink_bak_" + [guid]::NewGuid().ToString('N').Substring(0, 8) + [IO.Path]::GetExtension($OutPath))
+            [System.IO.File]::Replace($stagePath, $OutPath, $backupPath)
+            if (Test-Path -LiteralPath $backupPath -PathType Leaf) {
+                Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
+            }
+        } else {
+            Move-Item -LiteralPath $stagePath -Destination $OutPath -Force -ErrorAction Stop
+        }
+
+        $finalItem = Get-Item -LiteralPath $OutPath -ErrorAction SilentlyContinue
+        if (-not $finalItem -or $finalItem.Length -le 0) {
+            return $false
+        }
+
+        if ($stagedCopy -and (Test-Path -LiteralPath $TmpPath -PathType Leaf)) {
+            Remove-Item -LiteralPath $TmpPath -Force -ErrorAction SilentlyContinue
+        }
+        return $true
+    } catch {
+        if ($backupPath -and (Test-Path -LiteralPath $backupPath -PathType Leaf) -and -not (Test-Path -LiteralPath $OutPath -PathType Leaf)) {
+            try { Move-Item -LiteralPath $backupPath -Destination $OutPath -Force -ErrorAction Stop } catch {}
+        }
+        if ($stagedCopy -and (Test-Path -LiteralPath $stagePath -PathType Leaf)) {
+            Remove-Item -LiteralPath $stagePath -Force -ErrorAction SilentlyContinue
+        }
+        return $false
+    }
+}
+
 function Start-ShrinkJob {
     param([int]$Idx)
 
@@ -842,7 +920,7 @@ function Start-ShrinkJob {
         $qual = $script:imageQuality
 
         if ($saveMode -eq "overwrite") {
-            $tmpPath = Join-Path $env:TEMP "shrink_img_${Idx}_tmp${outExt}"
+            $tmpPath = Join-Path $dir (".shrink_img_${Idx}_" + [guid]::NewGuid().ToString('N').Substring(0, 8) + "_tmp${outExt}")
             $outPath = Join-Path $dir "$base$outExt"
             $useTemp = $true
             $dest    = $tmpPath
@@ -882,7 +960,7 @@ function Start-ShrinkJob {
         }
 
         if ($saveMode -eq "overwrite") {
-            $tmpPath = Join-Path $env:TEMP "shrink_aud_${Idx}_tmp${outExt3}"
+            $tmpPath = Join-Path $dir (".shrink_aud_${Idx}_" + [guid]::NewGuid().ToString('N').Substring(0, 8) + "_tmp${outExt3}")
             $outPath = Join-Path $dir "$base$outExt3"
             $useTemp = $true
             $dest    = $tmpPath
@@ -906,7 +984,7 @@ function Start-ShrinkJob {
         $outExt2 = ".mp4"
 
         if ($saveMode -eq "overwrite") {
-            $tmpPath = Join-Path $env:TEMP "shrink_vid_${Idx}_tmp.mp4"
+            $tmpPath = Join-Path $dir (".shrink_vid_${Idx}_" + [guid]::NewGuid().ToString('N').Substring(0, 8) + "_tmp.mp4")
             $outPath = Join-Path $dir "$base$outExt2"
             # If same file would be overwritten, temp-swap is fine; distinct input format leaves original untouched
             $useTemp = $true
@@ -986,13 +1064,9 @@ $timer.Add_Tick({
         $success = $false
 
         if ($job.UseTemp -and $job.Process.ExitCode -eq 0 -and (Test-Path -LiteralPath $job.TmpPath)) {
-            try {
-                if (Test-Path -LiteralPath $job.OutPath) { Remove-Item -LiteralPath $job.OutPath -Force -ErrorAction Stop }
-                Move-Item -LiteralPath $job.TmpPath -Destination $job.OutPath -Force -ErrorAction Stop
-                $success = Test-Path -LiteralPath $job.OutPath
-            } catch { $success = $false }
+            $success = Complete-ShrinkOverwrite -TmpPath $job.TmpPath -OutPath $job.OutPath
         } else {
-            $success = ($job.Process.ExitCode -eq 0) -and ($job.OutPath -ne $null) -and (Test-Path -LiteralPath $job.OutPath)
+            $success = ($job.Process.ExitCode -eq 0) -and ($job.OutPath -ne $null) -and (Test-Path -LiteralPath $job.OutPath) -and ((Get-Item -LiteralPath $job.OutPath).Length -gt 0)
         }
 
         if ($success) {
